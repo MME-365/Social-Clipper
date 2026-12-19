@@ -48,7 +48,7 @@ export function LandingPage({
         </h1>
 
         <p className="text-sm sm:text-base text-slate-600 max-w-2xl mx-auto leading-relaxed">
-          Paste any YouTube music video or upload a file. Auto-detect pacing peaks, adjust 9:16 vertical crop framing, generate viral social captions, and download in 4K.
+          Paste any YouTube video or upload a file. Auto-detect pacing peaks, adjust 9:16 vertical crop framing, generate viral social captions, and download in 4K.
         </p>
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
@@ -89,14 +89,14 @@ export function LandingPage({
           <div className="relative rounded-2xl sm:rounded-3xl overflow-hidden border border-slate-200/90 bg-slate-950 shadow-xl shadow-violet-950/10">
             <img
               src="/og-image.png"
-              alt="SocialClipper studio converting music waveform into three glowing 9:16 vertical short-form clips"
+              alt="SocialClipper studio converting widescreen video timelines into three glowing 9:16 vertical short-form clips"
               className="w-full aspect-16/9 object-cover block"
             />
             <div className="bg-slate-950/90 border-t border-white/10 px-4 sm:px-6 py-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-left">
               <div className="flex items-center gap-2.5">
                 <img src="/brand-logo.png" alt="SocialClipper icon" className="h-6 w-6 rounded-md shrink-0" />
                 <span className="text-xs font-semibold text-white tracking-tight">
-                  Music Video Social Clipper Studio
+                  SocialClipper Studio
                 </span>
               </div>
               <span className="text-[11px] font-mono text-slate-400">

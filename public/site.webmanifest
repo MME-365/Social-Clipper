@@ -1,7 +1,7 @@
 {
-  "name": "Music Video Social Clipper",
+  "name": "SocialClipper",
   "short_name": "SocialClipper",
-  "description": "Convert YouTube music videos into 5 viral 9:16 Shorts with auto-pan framing, burned-in lyrics, and AI social captions.",
+  "description": "Convert long YouTube videos and uploads into 5 viral 9:16 Shorts with auto-pan framing, burned-in captions, and AI social copy.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",

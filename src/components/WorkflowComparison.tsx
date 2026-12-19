@@ -66,7 +66,7 @@ export function WorkflowComparison({ onOpenStudio, onOpenPricing }: WorkflowComp
     {
       num: "01",
       title: "1-Click URL Paste or File Drop",
-      desc: "Paste any YouTube music video link or drop your source MP4/MOV. Zero spam ads, zero malware popups, full HD/4K audio fidelity.",
+      desc: "Paste any YouTube video link or drop your source MP4/MOV. Zero spam ads, zero malware popups, full HD/4K audio fidelity.",
       badge: "Clean & Instant"
     },
     {

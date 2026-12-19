@@ -61,7 +61,7 @@ export function BrandLogo({
               inverted ? "text-slate-300" : "text-slate-500"
             }`}
           >
-            Music Video Social Clipper · 9:16 Shorts Studio
+            9:16 Shorts Automation Studio
           </p>
         )}
       </div>

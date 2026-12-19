@@ -1,0 +1,28 @@
+services:
+  worker:
+    build: .
+    container_name: socialclipper-worker
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      - PORT=8787
+      - WORKER_API_KEY=${WORKER_API_KEY:-}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}
+      - YT_PROXY_URL=${YT_PROXY_URL:-}
+      - POT_PROVIDER_URL=${POT_PROVIDER_URL:-}
+      - CACHE_TTL_MINUTES=${CACHE_TTL_MINUTES:-120}
+    volumes:
+      - worker_cache:/data/cache
+
+  # Optional: Uncomment to mint anonymous Proof-of-Origin tokens locally (no YouTube login needed)
+  # bgutil-provider:
+  #   image: brainicism/bgutil-ytdlp-pot-provider
+  #   container_name: bgutil-provider
+  #   restart: unless-stopped
+  #   init: true
+  #   ports:
+  #     - "127.0.0.1:4416:4416"
+
+volumes:
+  worker_cache:

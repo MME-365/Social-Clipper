@@ -65,6 +65,36 @@ export default function App() {
     if (twImg) twImg.content = ogImageAbs;
   }, [currentView]);
 
+  // One-click handoff from the SocialClipper Chrome Companion Extension
+  const didHandleLaunchParamsRef = useRef(false);
+  useEffect(() => {
+    if (didHandleLaunchParamsRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const incomingYt = params.get("youtube") || params.get("yt");
+    const incomingUploadId = params.get("uploadedVideoId");
+    const incomingTitle = params.get("title");
+    const requestedView = params.get("view");
+
+    if (requestedView === "studio" || incomingYt || incomingUploadId) {
+      didHandleLaunchParamsRef.current = true;
+      setCurrentView("studio");
+      if (incomingUploadId && /^[a-zA-Z0-9_-]+$/.test(incomingUploadId)) {
+        setYoutubeId(null);
+        setUploadedVideoId(incomingUploadId);
+        setVideoSrc(`/downloads/${incomingUploadId}.mp4`);
+        if (incomingTitle) setParsedTitle(incomingTitle.slice(0, 120));
+        setInputTab("file");
+      } else if (incomingYt) {
+        setInputTab("youtube");
+        setYoutubeUrl(incomingYt);
+        setTimeout(() => {
+          handleLoadYoutube(incomingYt);
+        }, 120);
+      }
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
+
   // Authentication Modal State
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<"login" | "register">("login");
@@ -955,7 +985,7 @@ export default function App() {
         // Only trigger source upload prompt if user hasn't already loaded a local video file
         if (!videoSrc || videoSrc === "/downloads/sample_music_video.mp4") {
           setPendingExportClipIndex(clipMode);
-          setSourceUploadReason(data.message || "YouTube direct cloud stream blocked by bot security. Upload your source video file (MP4/MOV) to render your 9:16 vertical clips — all your 5 clips, pan framing, lyrics, and watermarks are already saved!");
+          setSourceUploadReason(data.message || "Direct link fetching isn't available for this video right now. Drop an MP4, MOV, or WebM file to render all 5 vertical 9:16 clips — your framing, captions, and watermarks are already saved.");
           setSourceUploadModalOpen(true);
           return { success: false, requiresUpload: true };
         }
@@ -2154,7 +2184,7 @@ export default function App() {
         onSuccess={handleBookCreatorAdSuccess}
       />
 
-      {/* Source Video Direct Upload Modal (With Admin 1-Click Direct YouTube Engine Connect) */}
+      {/* Source Video Direct Upload Modal (No YouTube login required) */}
       <SourceUploadModal
         isOpen={sourceUploadModalOpen}
         onClose={() => {
@@ -2167,7 +2197,7 @@ export default function App() {
         reason={sourceUploadReason}
         currentVideoTitle={parsedTitle}
         isAdmin={isAdminGoogleUser}
-        onYoutubeEngineConnected={handleYoutubeEngineConnected}
+        onOpenAdminSettings={() => setCurrentView("admin")}
       />
 
       {/* Clean Footer */}

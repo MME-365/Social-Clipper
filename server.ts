@@ -465,19 +465,45 @@ async function resolveViaExternalExtractor(videoId: string): Promise<{
     throw new Error(`Custom Extractor HTTP ${resp.status}`);
   }
   const data = await resp.json() as any;
-  const vUrl = data?.videoUrl || data?.downloadUrl || data?.download_url || data?.url || data?.link;
-  if (typeof vUrl === "string" && vUrl.startsWith("http")) {
-    return { videoUrl: vUrl, audioUrl: data?.audioUrl, title: data?.title };
+  const rawVUrl =
+    data?.videoUrl ||
+    data?.streamUrl ||
+    data?.downloadUrl ||
+    data?.download_url ||
+    data?.url ||
+    data?.link;
+  if (typeof rawVUrl === "string" && rawVUrl.length > 0) {
+    const resolvedVUrl = rawVUrl.startsWith("/")
+      ? new URL(rawVUrl, new URL(cfg.extractorUrl).origin).toString()
+      : rawVUrl;
+    const rawAUrl = typeof data?.audioUrl === "string" ? data.audioUrl : undefined;
+    const resolvedAUrl =
+      rawAUrl && rawAUrl.startsWith("/")
+        ? new URL(rawAUrl, new URL(cfg.extractorUrl).origin).toString()
+        : rawAUrl;
+    if (resolvedVUrl.startsWith("http://") || resolvedVUrl.startsWith("https://")) {
+      return { videoUrl: resolvedVUrl, audioUrl: resolvedAUrl, title: data?.title };
+    }
   }
   throw new Error("Custom Extractor returned no stream URL");
 }
 
 async function downloadStreamUrlToFile(streamUrl: string, destPath: string) {
-  const resp = await fetch(streamUrl, {
-    headers: {
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-    }
-  });
+  const headers: Record<string, string> = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+  };
+  const cfg = getSavedExtractorConfig();
+  if (cfg?.extractorApiKey && cfg.extractorUrl) {
+    try {
+      if (new URL(streamUrl).origin === new URL(cfg.extractorUrl).origin) {
+        headers["Authorization"] = cfg.extractorApiKey.startsWith("Bearer ") || cfg.extractorApiKey.startsWith("Api-Key ")
+          ? cfg.extractorApiKey
+          : `Bearer ${cfg.extractorApiKey}`;
+        headers["x-api-key"] = cfg.extractorApiKey;
+      }
+    } catch {}
+  }
+  const resp = await fetch(streamUrl, { headers });
   if (!resp.ok || !resp.body) {
     throw new Error(`Stream fetch failed with HTTP ${resp.status}`);
   }
@@ -776,10 +802,10 @@ async function runBackgroundDownload(videoId: string) {
     console.log(`ytdl secondary attempt failed for ${videoId}:`, ytdlErr.message || ytdlErr);
   }
 
-  // 3. Bot check prevention failure: Fail cleanly without substituting stock files!
+  // 3. Clean failure message without forcing user YouTube logins
   state.status = "failed";
-  state.error = "YOUTUBE_BOT_CHECK";
-  state.message = "YouTube bot-protection prevented direct server download. Please upload the video file (MP4/MOV) directly — all your 5 clips, pan framing, lyrics, and watermarks are already saved!";
+  state.error = "SOURCE_UPLOAD_REQUIRED";
+  state.message = "Direct link fetching isn't available for this video right now. Drop an MP4, MOV, or WebM file to render all 5 vertical 9:16 clips — your framing, captions, and watermarks are already saved.";
 }
 
 // REST Endpoints to start/poll the 4K download process
@@ -1062,7 +1088,10 @@ app.post("/api/upload-video", express.raw({ type: "*/*", limit: "500mb" }), (req
   try {
     const rawVideoId = (req.query.videoId as string | undefined) || `upload_${Date.now()}`;
     const safeVideoId = path.basename(rawVideoId).replace(/[^a-zA-Z0-9_-]/g, "_");
-    const targetPath = path.join(DOWNLOADS_DIR, `${safeVideoId}.mp4`);
+    const targetPath = path.resolve(DOWNLOADS_DIR, `${safeVideoId}.mp4`);
+    if (!targetPath.startsWith(path.resolve(DOWNLOADS_DIR) + path.sep)) {
+      return res.status(400).json({ error: "Invalid video ID" });
+    }
     fs.writeFileSync(targetPath, req.body);
 
     downloadsStatus.set(safeVideoId, {
@@ -1749,15 +1778,26 @@ app.post("/api/saas/admin/youtube-extractor/test", async (req, res) => {
         message: "Extractor responded, but did not return a valid video stream URL."
       });
     }
+    const probeHeaders: Record<string, string> = { Range: "bytes=0-1023" };
+    if (cfg.extractorApiKey && cfg.extractorUrl) {
+      try {
+        if (new URL(extracted.videoUrl).origin === new URL(cfg.extractorUrl).origin) {
+          probeHeaders["Authorization"] = cfg.extractorApiKey.startsWith("Bearer ") || cfg.extractorApiKey.startsWith("Api-Key ")
+            ? cfg.extractorApiKey
+            : `Bearer ${cfg.extractorApiKey}`;
+          probeHeaders["x-api-key"] = cfg.extractorApiKey;
+        }
+      } catch {}
+    }
     const probe = await fetch(extracted.videoUrl, {
       method: "GET",
-      headers: { Range: "bytes=0-1023" }
+      headers: probeHeaders
     });
     if (!probe.ok && probe.status !== 206) {
       return res.json({
         success: true,
         working: false,
-        message: `Resolved stream URL returned HTTP ${probe.status}. Check API provider/proxy settings.`
+        message: `Resolved stream URL returned HTTP ${probe.status}. Check worker URL or API key settings.`
       });
     }
     res.json({

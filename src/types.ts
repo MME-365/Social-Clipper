@@ -290,7 +290,7 @@ export const DEFAULT_CREATOR_TOOL_ADS: CreatorToolAd[] = [
   {
     id: "ad_socialclipper",
     name: "SocialClipper",
-    tagline: "YouTube Music Video to 9:16 Shorts Automation",
+    tagline: "YouTube & Video to 9:16 Shorts Automation",
     description: "Turn YouTube links into viral 9:16 vertical shorts in seconds. Algorithmic peak detection, animated lyrics, and 4K MP4 export.",
     url: "https://socialclipper.io",
     logoUrl: "/brand-logo.png",

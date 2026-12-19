@@ -1,0 +1,16 @@
+{
+  "name": "socialclipper-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone yt-dlp + FFmpeg extraction worker for SocialClipper. Run on a clean VPS or home PC and connect via Admin Panel -> Custom JSON Extractor.",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

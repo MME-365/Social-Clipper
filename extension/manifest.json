@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "SocialClipper Companion",
+  "version": "1.0.0",
+  "description": "Send the current YouTube link or a local MP4/MOV/WebM file straight into SocialClipper's 9:16 Shorts Studio — zero YouTube login required.",
+  "permissions": ["activeTab", "storage"],
+  "host_permissions": [
+    "https://ais-dev-cbhnpemk4hrodkop54pjxa-23354852179.us-west2.run.app/*",
+    "https://ais-pre-cbhnpemk4hrodkop54pjxa-23354852179.us-west2.run.app/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Open in SocialClipper",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/watch*", "https://m.youtube.com/watch*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

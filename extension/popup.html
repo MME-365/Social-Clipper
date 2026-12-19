@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SocialClipper Companion</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="card">
+      <header class="brand">
+        <img src="icons/icon48.png" alt="SocialClipper" class="logo" />
+        <div>
+          <h1>Social<span>Clipper</span></h1>
+          <p>9:16 Shorts Companion</p>
+        </div>
+      </header>
+
+      <section class="section">
+        <div class="label">Current Tab</div>
+        <div id="tabStatus" class="status-box">Detecting active video...</div>
+        <button id="openStudioBtn" class="btn primary" disabled>
+          Open in SocialClipper Studio
+        </button>
+      </section>
+
+      <div class="divider"></div>
+
+      <section class="section">
+        <div class="label">Send Local Video File</div>
+        <label class="file-drop" for="videoFileInput">
+          <span id="fileLabel">Choose MP4, MOV, or WebM</span>
+          <input id="videoFileInput" type="file" accept="video/mp4,video/quicktime,video/webm,video/m4v" hidden />
+        </label>
+        <button id="uploadBtn" class="btn secondary" disabled>
+          Upload &amp; Open in Studio
+        </button>
+        <div id="uploadMsg" class="hint"></div>
+      </section>
+
+      <div class="divider"></div>
+
+      <details class="settings">
+        <summary>App Settings</summary>
+        <div class="settings-body">
+          <label for="appUrlInput" class="label">SocialClipper App URL</label>
+          <input id="appUrlInput" type="url" placeholder="https://your-app-url" />
+          <button id="saveSettingsBtn" class="btn ghost">Save URL</button>
+          <div id="settingsMsg" class="hint"></div>
+        </div>
+      </details>
+
+      <footer class="rights">
+        Only clip videos you own or have permission to edit.
+      </footer>
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>
