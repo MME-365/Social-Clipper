@@ -2484,32 +2484,35 @@ export function AdminPanel({
               )}
             </div>
 
-            {/* Method 2: Residential Proxy (Optional Backup) */}
-            <form onSubmit={handleSaveProxy} className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
-              <div className="flex items-center justify-between">
+            {/* Method 2: Rotating Residential Proxy Pool */}
+            <form onSubmit={handleSaveProxy} className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-bold text-slate-800">
-                  Optional Residential Proxy URL (For Unauthenticated High-Volume Downloads)
+                  Rotating Residential Proxy Pool (Single, Multi-Line Pool, or <code className="font-mono text-violet-700">{`{session}`}</code> Gateway)
                 </label>
                 {hasYtProxy && (
-                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                    Proxy Active
+                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 shrink-0">
+                    Rotation Active
                   </span>
                 )}
               </div>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Paste one proxy URL per line (HTTP/HTTPS/SOCKS5), or use a <code className="font-mono text-slate-700">{`{session}`}</code> placeholder so every retry automatically gets a fresh residential IP.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-end">
+                <textarea
+                  rows={2}
                   value={ytProxyUrl}
                   onChange={(e) => setYtProxyUrl(e.target.value)}
-                  placeholder="http://username:password@proxy-host:port (leave empty to clear)"
-                  className="flex-1 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono text-slate-800 focus:outline-none focus:ring-1 focus:ring-violet-500"
+                  placeholder={"http://user-session-{session}:password@gate.provider.com:8080\n# Or paste multiple proxies, one per line"}
+                  className="flex-1 bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono text-slate-800 focus:outline-none focus:ring-1 focus:ring-violet-500 resize-y"
                 />
                 <button
                   type="submit"
                   disabled={savingProxy}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs transition cursor-pointer shrink-0"
+                  className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs transition cursor-pointer shrink-0"
                 >
-                  {savingProxy ? "Saving..." : ytProxyUrl.trim() ? "Save Proxy" : "Clear Proxy"}
+                  {savingProxy ? "Saving..." : ytProxyUrl.trim() ? "Save Proxy Pool" : "Clear Pool"}
                 </button>
               </div>
             </form>

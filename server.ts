@@ -7,6 +7,7 @@ import { Ytdl, chooseFormat } from "@distube/ytdl-core";
 import { Innertube } from "youtubei.js";
 import { Readable } from "stream";
 import fs from "fs";
+import crypto from "crypto";
 import { exec, spawn } from "child_process";
 import { promisify } from "util";
 
@@ -277,8 +278,12 @@ function loadYouTubeEngineFromEnv() {
       };
       fs.writeFileSync(YT_EXTRACTOR_PATH, JSON.stringify(cfg, null, 2), "utf8");
     }
-    if (process.env.YT_PROXY_URL && !fs.existsSync(YT_PROXY_PATH)) {
-      fs.writeFileSync(YT_PROXY_PATH, process.env.YT_PROXY_URL.trim(), "utf8");
+    const envProxyRaw = [process.env.YT_PROXY_POOL, process.env.YT_PROXY_URL]
+      .filter(Boolean)
+      .join("\n")
+      .trim();
+    if (envProxyRaw && !fs.existsSync(YT_PROXY_PATH)) {
+      fs.writeFileSync(YT_PROXY_PATH, envProxyRaw, "utf8");
     }
     if (process.env.YT_OAUTH_CREDENTIALS_JSON && !fs.existsSync(YT_OAUTH_PATH)) {
       const parsed = JSON.parse(process.env.YT_OAUTH_CREDENTIALS_JSON);
@@ -300,6 +305,14 @@ let pendingOAuthState: {
   expiresAt: number;
 } | null = null;
 
+const ALLOWED_PROXY_SCHEMES = /^(https?|socks4a?|socks5h?):\/\//i;
+const ytProxyCooldowns = new Map<string, number>();
+let ytProxyCursor = 0;
+
+const ALLOWED_PROXY_SCHEMES = /^(https?|socks4a?|socks5h?):\/\//i;
+const ytProxyCooldowns = new Map<string, number>();
+let ytProxyCursor = 0;
+
 function getSavedProxyUrl(): string | null {
   try {
     if (fs.existsSync(YT_PROXY_PATH)) {
@@ -308,6 +321,146 @@ function getSavedProxyUrl(): string | null {
     }
   } catch (e) {}
   return null;
+}
+
+function getSavedProxyEntries(): string[] {
+  const raw = getSavedProxyUrl() || "";
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const list: string[] = [];
+  for (const part of raw.split(/[\r\n,]+/)) {
+    const clean = part.trim();
+    if (!clean || clean.startsWith("#")) continue;
+    if (!ALLOWED_PROXY_SCHEMES.test(clean)) continue;
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      list.push(clean);
+    }
+  }
+  return list;
+}
+
+function getProxyRotationInfo(): {
+  hasProxy: boolean;
+  poolCount: number;
+  rotationMode: "none" | "single" | "pool" | "session_template";
+} {
+  const entries = getSavedProxyEntries();
+  if (entries.length === 0) return { hasProxy: false, poolCount: 0, rotationMode: "none" };
+  const rotationMode = entries.some((p) => /\{session\}/i.test(p))
+    ? "session_template"
+    : entries.length > 1
+    ? "pool"
+    : "single";
+  return { hasProxy: true, poolCount: entries.length, rotationMode };
+}
+
+function redactYtProxyUrl(proxyUrl: string): string {
+  try {
+    const u = new URL(proxyUrl.replace(/\{session\}/gi, "SESSION"));
+    if (u.username || u.password) {
+      u.username = "***";
+      u.password = "***";
+    }
+    return u.toString();
+  } catch {
+    return "[redacted-proxy]";
+  }
+}
+
+function pickYtProxyAttempts(maxRetries: number): Array<{ template: string; resolved: string } | null> {
+  const entries = getSavedProxyEntries();
+  if (entries.length === 0) return [null];
+  const now = Date.now();
+  const healthy = entries.filter((p) => (ytProxyCooldowns.get(p) || 0) <= now);
+  const candidates = healthy.length > 0 ? healthy : entries;
+  const attempts: Array<{ template: string; resolved: string }> = [];
+  for (let i = 0; i < Math.max(1, maxRetries); i++) {
+    const template = candidates[(ytProxyCursor + i) % candidates.length];
+    const isSession = /\{session\}/i.test(template);
+    const resolved = isSession
+      ? template.replace(/\{session\}/gi, crypto.randomBytes(6).toString("hex"))
+      : template;
+    attempts.push({ template, resolved });
+    if (!isSession && i + 1 >= candidates.length) break;
+  }
+  ytProxyCursor = (ytProxyCursor + attempts.length) % Math.max(1, entries.length);
+  return attempts;
+}
+
+function markYtProxyFailure(template: string) {
+  const ttlMs = /\{session\}/i.test(template) ? 15000 : 120000;
+  ytProxyCooldowns.set(template, Date.now() + ttlMs);
+}
+
+function getSavedProxyEntries(): string[] {
+  const raw = getSavedProxyUrl() || "";
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const list: string[] = [];
+  for (const part of raw.split(/[\r\n,]+/)) {
+    const clean = part.trim();
+    if (!clean || clean.startsWith("#")) continue;
+    if (!ALLOWED_PROXY_SCHEMES.test(clean)) continue;
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      list.push(clean);
+    }
+  }
+  return list;
+}
+
+function getProxyRotationInfo(): {
+  hasProxy: boolean;
+  poolCount: number;
+  rotationMode: "none" | "single" | "pool" | "session_template";
+} {
+  const entries = getSavedProxyEntries();
+  if (entries.length === 0) return { hasProxy: false, poolCount: 0, rotationMode: "none" };
+  const rotationMode = entries.some((p) => /\{session\}/i.test(p))
+    ? "session_template"
+    : entries.length > 1
+    ? "pool"
+    : "single";
+  return { hasProxy: true, poolCount: entries.length, rotationMode };
+}
+
+function redactYtProxyUrl(proxyUrl: string): string {
+  try {
+    const u = new URL(proxyUrl.replace(/\{session\}/gi, "SESSION"));
+    if (u.username || u.password) {
+      u.username = "***";
+      u.password = "***";
+    }
+    return u.toString();
+  } catch {
+    return "[redacted-proxy]";
+  }
+}
+
+function pickYtProxyAttempts(maxRetries: number): Array<{ template: string; resolved: string } | null> {
+  const entries = getSavedProxyEntries();
+  if (entries.length === 0) return [null];
+  const now = Date.now();
+  const healthy = entries.filter((p) => (ytProxyCooldowns.get(p) || 0) <= now);
+  const candidates = healthy.length > 0 ? healthy : entries;
+  const attempts: Array<{ template: string; resolved: string }> = [];
+  for (let i = 0; i < Math.max(1, maxRetries); i++) {
+    const template = candidates[(ytProxyCursor + i) % candidates.length];
+    const isSession = /\{session\}/i.test(template);
+    const resolved = isSession
+      ? template.replace(/\{session\}/gi, crypto.randomBytes(6).toString("hex"))
+      : template;
+    attempts.push({ template, resolved });
+    if (!isSession && i + 1 >= candidates.length) break;
+  }
+  ytProxyCursor = (ytProxyCursor + attempts.length) % Math.max(1, entries.length);
+  return attempts;
+}
+
+function markYtProxyFailure(template: string) {
+  const ttlMs = /\{session\}/i.test(template) ? 15000 : 120000;
+  ytProxyCooldowns.set(template, Date.now() + ttlMs);
 }
 
 async function resolveViaExternalExtractor(videoId: string): Promise<{
@@ -677,60 +830,86 @@ async function runBackgroundDownload(videoId: string) {
       }
     }
 
-    await new Promise<void>((resolve, reject) => {
-      const ytDlpBin = fs.existsSync(localYtDlp)
-        ? localYtDlp
-        : (fs.existsSync("/usr/local/bin/yt-dlp") ? "/usr/local/bin/yt-dlp" : "yt-dlp");
+    const ytDlpBin = fs.existsSync(localYtDlp)
+      ? localYtDlp
+      : (fs.existsSync("/usr/local/bin/yt-dlp") ? "/usr/local/bin/yt-dlp" : "yt-dlp");
+    const cookiesPath = path.join(process.cwd(), "data", "cookies.txt");
+    const maxProxyRetries = Math.min(8, Math.max(1, Number(process.env.YT_PROXY_MAX_RETRIES || 3)));
+    const proxyAttempts = pickYtProxyAttempts(maxProxyRetries);
+    let lastYtDlpErr: Error | null = null;
 
-      const cookiesPath = path.join(process.cwd(), "data", "cookies.txt");
-      const proxyUrl = getSavedProxyUrl();
-      const args = [
-        "--js-runtimes", "node",
-        "--no-playlist",
-        "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-        "--merge-output-format", "mp4"
-      ];
+    for (let attemptIdx = 0; attemptIdx < proxyAttempts.length; attemptIdx++) {
+      const attempt = proxyAttempts[attemptIdx];
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const args = [
+            "--js-runtimes", "node",
+            "--no-playlist",
+            "--socket-timeout", "30",
+            "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            "--merge-output-format", "mp4"
+          ];
 
-      if (fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 10) {
-        args.push("--cookies", cookiesPath);
+          if (fs.existsSync(cookiesPath) && fs.statSync(cookiesPath).size > 10) {
+            args.push("--cookies", cookiesPath);
+          }
+          if (attempt?.resolved) {
+            args.push("--proxy", attempt.resolved);
+          }
+
+          args.push("-o", finalPath, videoUrl);
+
+          const proc = spawn(ytDlpBin, args, { shell: false });
+
+          proc.stdout.on("data", (data) => {
+            const text = data.toString();
+            const match = text.match(/\[download\]\s+(\d+(?:\.\d+)?)%/);
+            if (match && match[1]) {
+              const pct = Math.min(95, Math.max(15, Math.floor(parseFloat(match[1]))));
+              state.progress = pct;
+              state.message = `Downloading 1080p source stream (${pct}%)...`;
+            }
+          });
+
+          proc.stderr.on("data", (data) => {
+            const text = data.toString();
+            if (text.includes("ERROR:")) {
+              console.warn(`yt-dlp notice for ${videoId}:`, text.trim());
+            }
+          });
+
+          proc.on("close", (code) => {
+            if (code === 0 && fs.existsSync(finalPath) && fs.statSync(finalPath).size > 102400) {
+              resolve();
+            } else {
+              reject(new Error(`yt-dlp exited with code ${code}`));
+            }
+          });
+
+          proc.on("error", (err) => {
+            reject(err);
+          });
+        });
+        lastYtDlpErr = null;
+        break;
+      } catch (err: any) {
+        lastYtDlpErr = err;
+        try {
+          if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
+          if (fs.existsSync(finalPath) && fs.statSync(finalPath).size <= 102400) fs.unlinkSync(finalPath);
+        } catch (e) {}
+        if (attempt) {
+          markYtProxyFailure(attempt.template);
+          console.warn(
+            `yt-dlp attempt ${attemptIdx + 1}/${proxyAttempts.length} failed for ${videoId} via ${redactYtProxyUrl(attempt.template)}`
+          );
+          if (attemptIdx + 1 < proxyAttempts.length) {
+            state.message = `Rotating residential proxy IP (retry ${attemptIdx + 2}/${proxyAttempts.length})...`;
+          }
+        }
       }
-      if (proxyUrl) {
-        args.push("--proxy", proxyUrl);
-      }
-
-      args.push("-o", finalPath, videoUrl);
-
-      const proc = spawn(ytDlpBin, args);
-
-      proc.stdout.on("data", (data) => {
-        const text = data.toString();
-        const match = text.match(/\[download\]\s+(\d+(?:\.\d+)?)%/);
-        if (match && match[1]) {
-          const pct = Math.min(95, Math.max(15, Math.floor(parseFloat(match[1]))));
-          state.progress = pct;
-          state.message = `Downloading 1080p source stream (${pct}%)...`;
-        }
-      });
-
-      proc.stderr.on("data", (data) => {
-        const text = data.toString();
-        if (text.includes("ERROR:")) {
-          console.warn(`yt-dlp notice for ${videoId}:`, text.trim());
-        }
-      });
-
-      proc.on("close", (code) => {
-        if (code === 0 && fs.existsSync(finalPath) && fs.statSync(finalPath).size > 102400) {
-          resolve();
-        } else {
-          reject(new Error(`yt-dlp exited with code ${code}`));
-        }
-      });
-
-      proc.on("error", (err) => {
-        reject(err);
-      });
-    });
+    }
+    if (lastYtDlpErr) throw lastYtDlpErr;
 
     state.status = "completed";
     state.progress = 100;
@@ -1987,8 +2166,15 @@ app.delete("/api/saas/admin/youtube-oauth", (req, res) => {
 });
 
 app.get("/api/saas/admin/youtube-proxy", (req, res) => {
-  const proxyUrl = getSavedProxyUrl() || "";
-  res.json({ hasProxy: Boolean(proxyUrl), proxyUrl: proxyUrl ? "Configured (hidden)" : "" });
+  const info = getProxyRotationInfo();
+  res.json({
+    hasProxy: info.hasProxy,
+    poolCount: info.poolCount,
+    rotationMode: info.rotationMode,
+    proxyUrl: info.hasProxy
+      ? `Configured (${info.poolCount} ${info.poolCount === 1 ? "endpoint" : "endpoints"} · ${info.rotationMode}, hidden)`
+      : ""
+  });
 });
 
 app.post("/api/saas/admin/youtube-proxy", (req, res) => {
@@ -1997,18 +2183,34 @@ app.post("/api/saas/admin/youtube-proxy", (req, res) => {
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
     }
-    const cleanProxy = (req.body?.proxyUrl || "").trim();
+    const cleanProxy = String(req.body?.proxyUrl || "").trim();
     if (!cleanProxy) {
       if (fs.existsSync(YT_PROXY_PATH)) fs.unlinkSync(YT_PROXY_PATH);
-      return res.json({ success: true, hasProxy: false, message: "Residential proxy removed." });
+      ytProxyCooldowns.clear();
+      return res.json({ success: true, hasProxy: false, poolCount: 0, rotationMode: "none", message: "Residential proxy pool cleared." });
     }
-    fs.writeFileSync(YT_PROXY_PATH, cleanProxy, "utf8");
+    const validEntries = cleanProxy
+      .split(/[\r\n,]+/)
+      .map((s) => s.trim())
+      .filter((s) => s && !s.startsWith("#"));
+    if (validEntries.some((s) => !ALLOWED_PROXY_SCHEMES.test(s))) {
+      return res.status(400).json({ error: "Each proxy must start with http://, https://, socks5://, or socks5h://" });
+    }
+    fs.writeFileSync(YT_PROXY_PATH, validEntries.join("\n"), "utf8");
+    ytProxyCooldowns.clear();
     for (const [id, st] of downloadsStatus.entries()) {
       if (st.status === "failed") downloadsStatus.delete(id);
     }
-    res.json({ success: true, hasProxy: true, message: "Residential proxy saved! YouTube engine updated." });
+    const info = getProxyRotationInfo();
+    res.json({
+      success: true,
+      hasProxy: info.hasProxy,
+      poolCount: info.poolCount,
+      rotationMode: info.rotationMode,
+      message: `Saved ${info.poolCount} residential proxy ${info.poolCount === 1 ? "endpoint" : "endpoints"} (${info.rotationMode} rotation enabled)!`
+    });
   } catch (err: any) {
-    res.status(500).json({ error: err.message || "Failed to save proxy URL" });
+    res.status(500).json({ error: err.message || "Failed to save proxy configuration" });
   }
 });
 

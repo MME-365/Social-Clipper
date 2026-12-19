@@ -9,6 +9,9 @@ const HOST = process.env.HOST || "0.0.0.0";
 const WORKER_API_KEY = (process.env.WORKER_API_KEY || "").trim();
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || "").replace(/\/+$/, "");
 const YT_PROXY_URL = (process.env.YT_PROXY_URL || "").trim();
+const YT_PROXY_POOL = (process.env.YT_PROXY_POOL || "").trim();
+const PROXY_MAX_RETRIES = Math.min(8, Math.max(1, Number(process.env.PROXY_MAX_RETRIES || 3)));
+const PROXY_COOLDOWN_MS = Math.max(10, Number(process.env.PROXY_COOLDOWN_SECONDS || 120)) * 1000;
 const YT_COOKIES_PATH = (process.env.YT_COOKIES_PATH || "").trim();
 const POT_PROVIDER_URL = (process.env.POT_PROVIDER_URL || "").trim();
 const CACHE_DIR = path.resolve(process.env.CACHE_DIR || path.join(process.cwd(), "cache"));
@@ -22,11 +25,102 @@ const ALLOWED_YT_HOSTS = new Set([
   "youtu.be"
 ]);
 
+const ALLOWED_PROXY_SCHEMES = /^(https?|socks4a?|socks5h?):\/\//i;
 const VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
 const SAFE_FILE_RE = /^[a-zA-Z0-9_-]{11}\.mp4$/;
 
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 
+// ---- Proxy Pool & Rotation ----
+function parseProxyList() {
+  const raw = [YT_PROXY_POOL, YT_PROXY_URL].filter(Boolean).join("\n");
+  if (!raw) return [];
+  const seen = new Set();
+  const entries = [];
+  for (const part of raw.split(/[\r\n,]+/)) {
+    const clean = part.trim();
+    if (!clean || clean.startsWith("#")) continue;
+    if (!ALLOWED_PROXY_SCHEMES.test(clean)) continue;
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      entries.push(clean);
+    }
+  }
+  return entries;
+}
+
+const proxyEntries = parseProxyList();
+const proxyCooldowns = new Map();
+let proxyCursor = 0;
+
+function redactProxyUrl(proxyUrl) {
+  try {
+    const normalized = proxyUrl.replace(/\{session\}/gi, "SESSION");
+    const u = new URL(normalized);
+    if (u.username || u.password) {
+      u.username = "***";
+      u.password = "***";
+    }
+    return u.toString();
+  } catch {
+    return "[redacted-proxy]";
+  }
+}
+
+function getProxyRotationMode() {
+  if (proxyEntries.length === 0) return "none";
+  if (proxyEntries.some((p) => /\{session\}/i.test(p))) return "session_template";
+  return proxyEntries.length > 1 ? "pool" : "single";
+}
+
+function pickProxyAttemptPlan(maxAttempts) {
+  if (proxyEntries.length === 0) return [null];
+  const now = Date.now();
+  const healthy = proxyEntries.filter((p) => (proxyCooldowns.get(p) || 0) <= now);
+  const candidates = healthy.length > 0 ? healthy : proxyEntries;
+  const attempts = [];
+  const total = Math.max(1, maxAttempts);
+
+  for (let i = 0; i < total; i++) {
+    const template = candidates[(proxyCursor + i) % candidates.length];
+    const isSessionTemplate = /\{session\}/i.test(template);
+    const resolved = isSessionTemplate
+      ? template.replace(/\{session\}/gi, crypto.randomBytes(6).toString("hex"))
+      : template;
+    attempts.push({ template, resolved });
+    // Avoid retrying the exact same static proxy endlessly when there is no session token
+    if (!isSessionTemplate && i + 1 >= candidates.length) break;
+  }
+
+  proxyCursor = (proxyCursor + attempts.length) % Math.max(1, proxyEntries.length);
+  return attempts;
+}
+
+function markProxyFailure(template) {
+  if (!template) return;
+  // Session templates mint a fresh IP on each retry, so use a shorter cooldown on the gateway itself
+  const ttl = /\{session\}/i.test(template) ? Math.min(15000, PROXY_COOLDOWN_MS) : PROXY_COOLDOWN_MS;
+  proxyCooldowns.set(template, Date.now() + ttl);
+}
+
+function isRetryableYtError(message) {
+  const msg = String(message || "").toLowerCase();
+  return (
+    msg.includes("403") ||
+    msg.includes("429") ||
+    msg.includes("not a bot") ||
+    msg.includes("sign in") ||
+    msg.includes("too many requests") ||
+    msg.includes("timed out") ||
+    msg.includes("proxy") ||
+    msg.includes("connection reset") ||
+    msg.includes("socket") ||
+    msg.includes("econn") ||
+    msg.includes("empty or incomplete")
+  );
+}
+
+// ---- Security Helpers ----
 function safeCompareSecret(provided, expected) {
   if (!expected) return true;
   if (!provided) return false;
@@ -119,10 +213,10 @@ setInterval(cleanupExpiredCache, 15 * 60 * 1000).unref();
 
 const inflight = new Map();
 
-function buildBaseArgs() {
-  const args = ["--no-playlist", "--no-warnings", "--js-runtimes", "node"];
-  if (YT_PROXY_URL) {
-    args.push("--proxy", YT_PROXY_URL);
+function buildBaseArgs(proxyUrl) {
+  const args = ["--no-playlist", "--no-warnings", "--js-runtimes", "node", "--socket-timeout", "30"];
+  if (proxyUrl) {
+    args.push("--proxy", proxyUrl);
   }
   if (YT_COOKIES_PATH && fs.existsSync(YT_COOKIES_PATH)) {
     args.push("--cookies", YT_COOKIES_PATH);
@@ -165,9 +259,9 @@ function runYtDlp(args, timeoutMs = 180000) {
   });
 }
 
-async function fetchMetadata(watchUrl) {
+async function fetchMetadata(watchUrl, proxyUrl) {
   try {
-    const res = await runYtDlp([...buildBaseArgs(), "--dump-single-json", "--skip-download", watchUrl], 45000);
+    const res = await runYtDlp([...buildBaseArgs(proxyUrl), "--dump-single-json", "--skip-download", watchUrl], 45000);
     const data = JSON.parse(res.stdout);
     return {
       title: typeof data.title === "string" ? data.title : undefined,
@@ -196,35 +290,62 @@ async function downloadVideo(videoId, maxHeight) {
   const job = (async () => {
     const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
     const height = Math.min(1080, Math.max(360, Number(maxHeight) || 1080));
-    const tmpPath = path.resolve(CACHE_DIR, `${videoId}.${Date.now()}.tmp.mp4`);
-
     const formatSelector = `bestvideo[height<=${height}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=${height}]+bestaudio/best[height<=${height}][ext=mp4]/best`;
+    const attempts = pickProxyAttemptPlan(PROXY_MAX_RETRIES);
+    let lastError = new Error("Extraction failed");
 
     try {
-      await runYtDlp([
-        ...buildBaseArgs(),
-        "-f",
-        formatSelector,
-        "--merge-output-format",
-        "mp4",
-        "-o",
-        tmpPath,
-        watchUrl
-      ]);
+      for (let i = 0; i < attempts.length; i++) {
+        const attempt = attempts[i];
+        const proxyUrl = attempt ? attempt.resolved : null;
+        const tmpPath = path.resolve(CACHE_DIR, `${videoId}.${Date.now()}.${i}.tmp.mp4`);
 
-      if (!fs.existsSync(tmpPath) || fs.statSync(tmpPath).size <= 50 * 1024) {
-        throw new Error("Downloaded file was empty or incomplete");
+        try {
+          await runYtDlp([
+            ...buildBaseArgs(proxyUrl),
+            "-f",
+            formatSelector,
+            "--merge-output-format",
+            "mp4",
+            "-o",
+            tmpPath,
+            watchUrl
+          ]);
+
+          if (!fs.existsSync(tmpPath) || fs.statSync(tmpPath).size <= 50 * 1024) {
+            throw new Error("Downloaded file was empty or incomplete");
+          }
+
+          fs.renameSync(tmpPath, finalPath);
+          const meta = await fetchMetadata(watchUrl, proxyUrl);
+          return {
+            filePath: finalPath,
+            cached: false,
+            attemptsUsed: i + 1,
+            ...meta
+          };
+        } catch (err) {
+          lastError = err;
+          try {
+            if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+          } catch {
+            // ignore
+          }
+          if (attempt) {
+            markProxyFailure(attempt.template);
+            console.warn(
+              `Attempt ${i + 1}/${attempts.length} failed for ${videoId} via ${redactProxyUrl(attempt.template)}: ${err?.message || err}`
+            );
+          } else {
+            console.warn(`Attempt ${i + 1}/${attempts.length} failed for ${videoId} (direct): ${err?.message || err}`);
+          }
+          if (!isRetryableYtError(err?.message)) {
+            throw err;
+          }
+        }
       }
-
-      fs.renameSync(tmpPath, finalPath);
-      const meta = await fetchMetadata(watchUrl);
-      return { filePath: finalPath, cached: false, ...meta };
+      throw lastError;
     } finally {
-      try {
-        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-      } catch {
-        // ignore
-      }
       inflight.delete(videoId);
     }
   })();
@@ -242,7 +363,10 @@ app.get("/health", (_req, res) => {
     ytDlpVersion: getToolVersion(YT_DLP_BIN, "--version"),
     ffmpegAvailable: Boolean(getToolVersion(FFMPEG_BIN, "-version")),
     authRequired: Boolean(WORKER_API_KEY),
-    proxyConfigured: Boolean(YT_PROXY_URL),
+    proxyConfigured: proxyEntries.length > 0,
+    proxyPoolSize: proxyEntries.length,
+    proxyRotationMode: getProxyRotationMode(),
+    maxRetries: PROXY_MAX_RETRIES,
     potProviderConfigured: Boolean(POT_PROVIDER_URL)
   });
 });
@@ -268,6 +392,7 @@ async function handleExtract(req, res) {
       title: result.title || `YouTube Video ${videoId}`,
       duration: result.duration || null,
       cached: result.cached,
+      attemptsUsed: result.attemptsUsed || 1,
       mimeType: "video/mp4",
       videoUrl: fileUrl,
       streamUrl: fileUrl,
@@ -319,7 +444,9 @@ app.get("/files/:filename", requireApiKey, (req, res) => {
 });
 
 app.listen(PORT, HOST, () => {
-  console.log(`SocialClipper Worker listening on http://${HOST}:${PORT}`);
+  console.log(
+    `SocialClipper Worker listening on http://${HOST}:${PORT} (proxies: ${proxyEntries.length}, mode: ${getProxyRotationMode()})`
+  );
   if (!WORKER_API_KEY) {
     console.warn("WARNING: WORKER_API_KEY is unset. Set a strong secret before exposing publicly.");
   }

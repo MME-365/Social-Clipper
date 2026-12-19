@@ -1,0 +1,25 @@
+app = "socialclipper-worker"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8787"
+  CACHE_DIR = "/data/cache"
+  PROXY_MAX_RETRIES = "3"
+  CACHE_TTL_MINUTES = "120"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+[[mounts]]
+  source = "worker_cache"
+  destination = "/data/cache"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

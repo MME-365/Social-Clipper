@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: socialclipper-worker
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8787"
+      - key: WORKER_API_KEY
+        generateValue: true
+      - key: YT_PROXY_URL
+        sync: false
+      - key: YT_PROXY_POOL
+        sync: false
+      - key: PROXY_MAX_RETRIES
+        value: "3"
+      - key: CACHE_TTL_MINUTES
+        value: "120"
