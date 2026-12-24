@@ -309,10 +309,6 @@ const ALLOWED_PROXY_SCHEMES = /^(https?|socks4a?|socks5h?):\/\//i;
 const ytProxyCooldowns = new Map<string, number>();
 let ytProxyCursor = 0;
 
-const ALLOWED_PROXY_SCHEMES = /^(https?|socks4a?|socks5h?):\/\//i;
-const ytProxyCooldowns = new Map<string, number>();
-let ytProxyCursor = 0;
-
 function getSavedProxyUrl(): string | null {
   try {
     if (fs.existsSync(YT_PROXY_PATH)) {
@@ -321,76 +317,6 @@ function getSavedProxyUrl(): string | null {
     }
   } catch (e) {}
   return null;
-}
-
-function getSavedProxyEntries(): string[] {
-  const raw = getSavedProxyUrl() || "";
-  if (!raw) return [];
-  const seen = new Set<string>();
-  const list: string[] = [];
-  for (const part of raw.split(/[\r\n,]+/)) {
-    const clean = part.trim();
-    if (!clean || clean.startsWith("#")) continue;
-    if (!ALLOWED_PROXY_SCHEMES.test(clean)) continue;
-    if (!seen.has(clean)) {
-      seen.add(clean);
-      list.push(clean);
-    }
-  }
-  return list;
-}
-
-function getProxyRotationInfo(): {
-  hasProxy: boolean;
-  poolCount: number;
-  rotationMode: "none" | "single" | "pool" | "session_template";
-} {
-  const entries = getSavedProxyEntries();
-  if (entries.length === 0) return { hasProxy: false, poolCount: 0, rotationMode: "none" };
-  const rotationMode = entries.some((p) => /\{session\}/i.test(p))
-    ? "session_template"
-    : entries.length > 1
-    ? "pool"
-    : "single";
-  return { hasProxy: true, poolCount: entries.length, rotationMode };
-}
-
-function redactYtProxyUrl(proxyUrl: string): string {
-  try {
-    const u = new URL(proxyUrl.replace(/\{session\}/gi, "SESSION"));
-    if (u.username || u.password) {
-      u.username = "***";
-      u.password = "***";
-    }
-    return u.toString();
-  } catch {
-    return "[redacted-proxy]";
-  }
-}
-
-function pickYtProxyAttempts(maxRetries: number): Array<{ template: string; resolved: string } | null> {
-  const entries = getSavedProxyEntries();
-  if (entries.length === 0) return [null];
-  const now = Date.now();
-  const healthy = entries.filter((p) => (ytProxyCooldowns.get(p) || 0) <= now);
-  const candidates = healthy.length > 0 ? healthy : entries;
-  const attempts: Array<{ template: string; resolved: string }> = [];
-  for (let i = 0; i < Math.max(1, maxRetries); i++) {
-    const template = candidates[(ytProxyCursor + i) % candidates.length];
-    const isSession = /\{session\}/i.test(template);
-    const resolved = isSession
-      ? template.replace(/\{session\}/gi, crypto.randomBytes(6).toString("hex"))
-      : template;
-    attempts.push({ template, resolved });
-    if (!isSession && i + 1 >= candidates.length) break;
-  }
-  ytProxyCursor = (ytProxyCursor + attempts.length) % Math.max(1, entries.length);
-  return attempts;
-}
-
-function markYtProxyFailure(template: string) {
-  const ttlMs = /\{session\}/i.test(template) ? 15000 : 120000;
-  ytProxyCooldowns.set(template, Date.now() + ttlMs);
 }
 
 function getSavedProxyEntries(): string[] {
